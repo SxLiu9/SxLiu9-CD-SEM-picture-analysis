@@ -1,0 +1,12 @@
+/data/
+/output/
+/__MACOSX/
+__pycache__/
+*.py[cod]
+*.pt
+*.pth
+*.ckpt
+*.npz
+.venv/
+.DS_Store
+._*
