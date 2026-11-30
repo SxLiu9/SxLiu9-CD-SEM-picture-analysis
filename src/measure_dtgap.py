@@ -1,7 +1,10 @@
-"""Measure a shared vertical line and two horizontal tips in a DTGAP mask."""
+"""Measure a shared vertical line and separate horizontal tips in a TGAP mask."""
 
 import cv2
 import numpy as np
+
+
+GAP_SIDES = {"DTGAP": ("upper", "lower"), "TTGAP": ("upper", "middle", "lower")}
 
 
 def runs(indices):
@@ -45,12 +48,18 @@ def local_gap(mask, band, lane, vertical_x):
 
 def measure_dtgap(mask, nm_per_px):
     """Return vertical linewidth and separate upper/lower tip gaps in nm."""
+    return measure_multitip(mask, nm_per_px, GAP_SIDES["DTGAP"])
+
+
+def measure_multitip(mask, nm_per_px, sides):
+    """Measure each horizontal tip in its own lane, in top-to-bottom order."""
     mask = np.asarray(mask, dtype=bool)
     height, width = mask.shape
-    result = dict(width_nm=None, width_candidate_nm=None, width_status="missing vertical trace",
-                  gap_upper_nm=None, gap_upper_status="missing vertical trace",
-                  gap_lower_nm=None, gap_lower_status="missing vertical trace",
-                  gap_mean_nm=None, n_horizontal_bands=0, n_supported_bands=0)
+    result = dict(width_nm=None, width_candidate_nm=None, width_status="missing vertical trace")
+    gap_statuses = [f"gap_{side}_status" for side in sides]
+    for side, status in zip(sides, gap_statuses, strict=True):
+        result.update({f"gap_{side}_nm": None, status: "missing vertical trace"})
+    result.update(gap_mean_nm=None, n_horizontal_bands=0, n_supported_bands=0)
     bands = [run for run in runs(np.flatnonzero(mask[:, 1:12].mean(axis=1) >= .5)) if len(run) >= 8]
     result["n_horizontal_bands"] = len(bands)
     vertical_fill = mask[:, width//2:].sum(axis=0)
@@ -82,22 +91,21 @@ def measure_dtgap(mask, nm_per_px):
         width_px = float(np.median(widths))
         result["width_candidate_nm"] = width_px * nm_per_px
         if width_px * 2 >= vrows[-1] - vrows[0] + 1:
-            result.update(width_status="vertical foreground too broad",
-                          gap_upper_status="vertical trace could not be isolated",
-                          gap_lower_status="vertical trace could not be isolated")
+            result["width_status"] = "vertical foreground too broad"
+            result.update(dict.fromkeys(gap_statuses, "vertical trace could not be isolated"))
             return result
         result.update(width_nm=result["width_candidate_nm"], width_status="measured")
     else:
         result["width_status"] = "vertical trace too short outside tip rows"
 
-    if len(bands) != 2:
-        result.update(gap_upper_status="expected two supported horizontal traces",
-                      gap_lower_status="expected two supported horizontal traces")
+    if len(bands) != len(sides):
+        number = "two" if len(sides) == 2 else "three"
+        result.update(dict.fromkeys(gap_statuses, f"expected {number} supported horizontal traces"))
         return result
-    split = int((bands[0][-1] + bands[1][0] + 1) // 2)
+    bounds = [0, *((top[-1] + bottom[0] + 1) // 2 for top, bottom in zip(bands, bands[1:])), height]
     gaps = []
-    names = ("upper", "lower")
-    for name, band, lane in zip(names, bands, ((0, split), (split, height)), strict=True):
+    lanes = zip(bounds[:-1], bounds[1:], strict=True)
+    for name, band, lane in zip(sides, bands, lanes, strict=True):
         gap, status = local_gap(mask, band, lane, vertical_x)
         result[f"gap_{name}_nm"] = gap * nm_per_px if gap is not None else None
         result[f"gap_{name}_status"] = status

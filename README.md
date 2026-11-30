@@ -46,6 +46,28 @@ python tools/run_wafer_experiment.py --out output/w1_w9_pilot
 python tools/plot_wafer_experiment.py --out output/w1_w9_pilot
 ```
 
+## TTGAP 迁移实验
+
+把 `TTGAP_PreEtch.zip`、`TTGAP_PostEtch.zip` 放在 `data/`，并使用原 TGAP 全量训练的 U-Net 权重。
+
+```powershell
+python tools/run_dtgap_experiment.py --structure TTGAP --batch-size 8 --threads 8
+python tools/summarize_dtgap_experiment.py --structure TTGAP --hitachi-archive ../TGAP_Experiment/cleanroomFiltering_erl75-main.zip
+python tools/estimate_multitip_position.py --structure TTGAP
+```
+
+`output/ttgap_global/` 保存掩膜、逐位点 CD-bias、Hitachi 对照和位置比较。三处间隙分别测量横臂尖端到竖线的距离。仅对前后均为开口的间隙计算差值。中心与外围的比较匹配完整五芯片设计，X/Y 方向各自匹配相对两颗芯片。
+
+### 三种结构的结果图
+
+| 结构 | CD-bias 与 Hitachi 对照 | 中心与 X/Y 方向的线宽 CD-bias |
+|---|---|---|
+| TGAP | [线宽及单间隙](docs/results/tgap/cd_bias_comparison.png) | [位置比较](docs/results/tgap/linewidth_by_position.png) |
+| DTGAP | [线宽及双间隙](docs/results/dtgap/cd_bias_comparison.png) | [位置比较](docs/results/dtgap/linewidth_by_position.png) |
+| TTGAP | [线宽及三间隙](docs/results/ttgap/cd_bias_comparison.png) | [位置比较](docs/results/ttgap/linewidth_by_position.png) |
+
+图中对照使用 U-Net 和 Hitachi 都有前后读数的位点。DTGAP 和 TTGAP 的间隙图使用 U-Net 的多间隙平均值与 Hitachi 导出的单项间隙读数。位置图在同一片晶圆内匹配设计。
+
 ## 用现有资料直接复现 W1
 
 从此文件所在目录运行：

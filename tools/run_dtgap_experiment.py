@@ -1,4 +1,4 @@
-"""Extract Double TGAP acquisitions and segment the CD-SEM TIFFs with the saved U-Net."""
+"""Extract double or triple TGAP acquisitions and segment TIFFs with the saved U-Net."""
 
 import argparse
 import json
@@ -18,20 +18,28 @@ from metadata import assign_grid, read_image_conditions
 from pairs import build_pairs
 
 STAGES = ("pre", "post")
-ACQUISITION = re.compile(r"\d{8}_\d{6}_02-DTGAP_[^/]+_(W[1-9])$")
-ARCHIVES = {"pre": "DTGAP_Preetch.zip", "post": "DTGAP.zip"}
+ACQUISITION = {
+    "DTGAP": re.compile(r"\d{8}_\d{6}_02-DTGAP_[^/]+_(W[1-9])$"),
+    "TTGAP": re.compile(r"\d{8}_\d{6}_03-TTGAP_[^/]+_(W[1-9])$"),
+}
+ARCHIVES = {
+    "DTGAP": {"pre": "DTGAP_Preetch.zip", "post": "DTGAP.zip"},
+    "TTGAP": {"pre": "TTGAP_PreEtch.zip", "post": "TTGAP_PostEtch.zip"},
+}
 
 
-def extract(data, raw):
+def extract(data, raw, structure="DTGAP"):
     """Extract the payloads below each acquisition directory and record source hashes."""
-    sources = {stage: file_sha256(data / name) for stage, name in ARCHIVES.items()}
+    archives = ARCHIVES[structure]
+    acquisition = ACQUISITION[structure]
+    sources = {stage: file_sha256(data / name) for stage, name in archives.items()}
     marker = raw / "sources.json"
     if marker.is_file():
         if json.loads(marker.read_text(encoding="utf-8")) != sources:
             raise ValueError(f"Source archives changed. Choose a new extraction directory instead of {raw}.")
         return
     raw.mkdir(parents=True, exist_ok=True)
-    for stage, name in ARCHIVES.items():
+    for stage, name in archives.items():
         with ZipFile(data / name) as outer:
             nested_members = [item for item in outer.infolist()
                               if item.filename.endswith(".zip") and "__MACOSX" not in item.filename]
@@ -47,7 +55,7 @@ def extract(data, raw):
                             if (member.is_dir() or not parts or "__MACOSX" in parts
                                     or parts[-1] == ".DS_Store" or parts[-1].startswith("._")):
                                 continue
-                            if (len(parts) < 2 or not ACQUISITION.fullmatch(parts[0])
+                            if (len(parts) < 2 or not acquisition.fullmatch(parts[0])
                                     or any(p in {".", ".."} or ":" in p or "\\" in p for p in parts)
                                     or stat.S_ISLNK(member.external_attr >> 16) or parts in names):
                                 raise ValueError(f"Unexpected archive member: {member.filename}")
@@ -62,13 +70,13 @@ def extract(data, raw):
     marker.write_text(json.dumps(sources, indent=2), encoding="utf-8")
 
 
-def inventory(raw):
+def inventory(raw, structure="DTGAP"):
     """List the CD-SEM images, retaining their wafer and acquisition paths."""
     rows = []
     for stage in STAGES:
         wafers = set()
         for run in sorted((raw / stage).iterdir()):
-            if not run.is_dir() or not (match := ACQUISITION.fullmatch(run.name)):
+            if not run.is_dir() or not (match := ACQUISITION[structure].fullmatch(run.name)):
                 continue
             wafer = match[1]
             if wafer in wafers:
@@ -79,7 +87,7 @@ def inventory(raw):
                                  tiff=path.relative_to(raw).as_posix(),
                                  mask=(Path("masks") / stage / wafer / path.with_suffix(".png").name).as_posix()))
         if wafers != {f"W{i}" for i in range(1, 10)}:
-            raise ValueError(f"Expected nine {stage} DTGAP acquisitions. Found {sorted(wafers)}.")
+            raise ValueError(f"Expected nine {stage} {structure} acquisitions. Found {sorted(wafers)}.")
     return rows
 
 
@@ -145,8 +153,9 @@ def segment(raw, out, rows, checkpoint_path, batch_size, threads, *, four_flips)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--structure", choices=ARCHIVES, default="DTGAP")
     parser.add_argument("--data", type=Path, default=DATA_ROOT)
-    parser.add_argument("--out", type=Path, default=ANALYZER / "output" / "dtgap_global")
+    parser.add_argument("--out", type=Path)
     parser.add_argument("--checkpoint", type=Path, default=ANALYZER / "output/w1_w9_full/model/unet.pt")
     parser.add_argument("--batch-size", type=int, default=4)
     parser.add_argument("--threads", type=int, default=6)
@@ -160,10 +169,10 @@ def main():
     if not shard or int(shard[1]) > int(shard[2]):
         parser.error("--shard must have the form index/count with 1 <= index <= count.")
     index, count = int(shard[1])-1, int(shard[2])
-    raw = args.data.resolve() / "DTGAP_extracted"
-    out = args.out.resolve()
-    extract(args.data.resolve(), raw)
-    rows = inventory(raw)
+    raw = args.data.resolve() / f"{args.structure}_extracted"
+    out = (args.out or ANALYZER / "output" / f"{args.structure.lower()}_global").resolve()
+    extract(args.data.resolve(), raw, args.structure)
+    rows = inventory(raw, args.structure)
     manifest = out / "images.csv"
     if manifest.exists():
         if read_csv(manifest) != rows:

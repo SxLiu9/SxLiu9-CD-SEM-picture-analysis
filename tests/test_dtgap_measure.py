@@ -7,7 +7,7 @@ import unittest
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from measure_dtgap import measure_dtgap
+from measure_dtgap import GAP_SIDES, measure_dtgap, measure_multitip
 
 
 class DoubleGapMeasurements(unittest.TestCase):
@@ -54,3 +54,28 @@ class DoubleGapMeasurements(unittest.TestCase):
         self.assertEqual(record["n_horizontal_bands"], 2)
         self.assertEqual(record["n_supported_bands"], 1)
         self.assertIsNone(record["gap_lower_nm"])
+
+
+class TripleGapMeasurements(unittest.TestCase):
+    def setUp(self):
+        self.mask = np.zeros((512, 512), dtype=bool)
+        self.mask[20:492, 300:325] = True
+        self.mask[85:110, :245] = True
+        self.mask[235:260, :260] = True
+        self.mask[383:410, :280] = True
+
+    def test_triple_gap_mean_uses_all_three_tips(self):
+        result = measure_multitip(self.mask, 2.0, GAP_SIDES["TTGAP"])
+        self.assertEqual(result["width_nm"], 50.0)
+        self.assertEqual(result["gap_upper_nm"], 110.0)
+        self.assertEqual(result["gap_middle_nm"], 80.0)
+        self.assertEqual(result["gap_lower_nm"], 40.0)
+        self.assertAlmostEqual(result["gap_mean_nm"], (110 + 80 + 40) / 3)
+
+    def test_middle_bridge_preserves_open_upper_and_lower_gaps(self):
+        self.mask[240:244, 260:301] = True
+        result = measure_multitip(self.mask, 2.0, GAP_SIDES["TTGAP"])
+        self.assertEqual(result["gap_middle_status"], "connected")
+        self.assertEqual(result["gap_upper_status"], "open")
+        self.assertEqual(result["gap_lower_status"], "open")
+        self.assertIsNone(result["gap_mean_nm"])
