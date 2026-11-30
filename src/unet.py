@@ -76,12 +76,13 @@ def predict(model: UNet, img: np.ndarray) -> np.ndarray:
 
 
 @torch.inference_mode()
-def predict_batch(model: UNet, images: np.ndarray) -> list[np.ndarray]:
-    """Apply the same four-flip footprint inference to a batch of SEM images."""
+def predict_batch(model: UNet, images: np.ndarray, *, average_flips=True) -> list[np.ndarray]:
+    """Segment a batch of SEM images, optionally averaging four orientations."""
     device = next(model.parameters()).device
     x = normalize(torch.from_numpy(images.astype(np.float32))[:, None].to(device))
     probs = []
-    for dims in ([], [2], [3], [2, 3]):
+    orientations = ([], [2], [3], [2, 3]) if average_flips else ([],)
+    for dims in orientations:
         xi = torch.flip(x, dims) if dims else x
         p = torch.sigmoid(model(xi))
         probs.append(torch.flip(p, dims) if dims else p)
